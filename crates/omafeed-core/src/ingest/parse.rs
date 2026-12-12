@@ -64,11 +64,22 @@ fn entry(e: feed_rs::model::Entry, base: &str) -> Entry {
         format!("url:{link}")
     } else {
         let published = e.published.as_ref().map_or_else(String::new, |d| {
-            // Keep chrono's UTC `+00:00` RFC 3339 format so fallback IDs stay stable.
-            let ts = d.timestamp().to_string();
-            match ts.strip_suffix('Z') {
+            // Keep chrono's UTC `+00:00` AutoSi RFC 3339 format so fallback IDs stay stable.
+            let ts = d.timestamp();
+            let subsec = ts.as_nanosecond().rem_euclid(1_000_000_000);
+            let precision = if subsec == 0 {
+                0
+            } else if subsec % 1_000_000 == 0 {
+                3
+            } else if subsec % 1_000 == 0 {
+                6
+            } else {
+                9
+            };
+            let formatted = format!("{ts:.precision$}");
+            match formatted.strip_suffix('Z') {
                 Some(prefix) => format!("{prefix}+00:00"),
-                None => ts,
+                None => formatted,
             }
         });
         let digest = sha256_hex(format!("{title}\n{published}").as_bytes());
@@ -99,7 +110,9 @@ fn entry(e: feed_rs::model::Entry, base: &str) -> Entry {
             .filter_map(|a| a.name.as_deref().or(a.email.as_deref()))
             .collect::<Vec<_>>()
             .join(", "),
-        published: e.published.or(e.updated).map(|d| d.timestamp().as_second()),
+        published: e.published.or(e.updated).and_then(|d| {
+            i64::try_from(d.timestamp().as_nanosecond().div_euclid(1_000_000_000)).ok()
+        }),
     }
 }
 

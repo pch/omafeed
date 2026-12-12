@@ -222,6 +222,20 @@ fn fallback_identity_is_stable_on_body_edits() {
         entry.identity,
         "fallback:02c9a1fe8403787b609ff82d914ba4a59d2d5b8b3a84c5fbcfa0aabe921570e9"
     );
+    let fractional = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Test</title><id>urn:feed</id><entry><title>No ID</title><published>2026-01-01T00:00:00.100Z</published></entry></feed>"#;
+    let entry = &ingest::parse(fractional, "https://example.org/feed").unwrap()[0];
+    assert_eq!(entry.published, Some(1_767_225_600));
+    assert_eq!(
+        entry.identity,
+        "fallback:36d4bc0d811d94dbf501b7d0a5b6ac6d65184cfc49fc7ac9e010d571c60a8e71"
+    );
+    let pre_epoch = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Test</title><id>urn:feed</id><entry><title>No ID</title><published>1969-12-31T23:59:59.500Z</published></entry></feed>"#;
+    let entry = &ingest::parse(pre_epoch, "https://example.org/feed").unwrap()[0];
+    assert_eq!(entry.published, Some(-1));
+    assert_eq!(
+        entry.identity,
+        "fallback:3213adaf370ed4d1329a7bb4298b7e4038e467468252b4448b4460d0dc1e8c6c"
+    );
 }
 #[test]
 fn atom_json_and_sanitized_relative_links() {
