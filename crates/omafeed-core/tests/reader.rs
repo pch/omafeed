@@ -214,6 +214,14 @@ fn fallback_identity_is_stable_on_body_edits() {
         identity(&a),
         "fallback:f9f8e2b06979764ac2b826be18503a1021d012edb397a26d33ad3412d605e498"
     );
+    let dated =
+        rss("<item><title>No ID</title><pubDate>Thu, 01 Jan 2026 02:00:00 +0200</pubDate></item>");
+    let entry = &ingest::parse(dated.as_bytes(), "https://example.org/feed").unwrap()[0];
+    assert_eq!(entry.published, Some(1_767_225_600));
+    assert_eq!(
+        entry.identity,
+        "fallback:02c9a1fe8403787b609ff82d914ba4a59d2d5b8b3a84c5fbcfa0aabe921570e9"
+    );
 }
 #[test]
 fn atom_json_and_sanitized_relative_links() {
@@ -1132,7 +1140,7 @@ fn feed_authors_use_names_or_email_and_skip_missing_contacts() {
     for (author, expected) in [
         ("Jane Doe", "Jane Doe"),
         ("jane@example.org", "jane@example.org"),
-        ("jane@example.org (Jane Doe)", "(Jane Doe)"),
+        ("jane@example.org (Jane Doe)", "Jane Doe"),
         ("", ""),
     ] {
         let body = rss(&format!(

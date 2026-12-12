@@ -63,7 +63,14 @@ fn entry(e: feed_rs::model::Entry, base: &str) -> Entry {
     } else if let Some(link) = &link {
         format!("url:{link}")
     } else {
-        let published = e.published.map(|d| d.to_rfc3339()).unwrap_or_default();
+        let published = e.published.as_ref().map_or_else(String::new, |d| {
+            // Keep chrono's UTC `+00:00` RFC 3339 format so fallback IDs stay stable.
+            let ts = d.timestamp().to_string();
+            match ts.strip_suffix('Z') {
+                Some(prefix) => format!("{prefix}+00:00"),
+                None => ts,
+            }
+        });
         let digest = sha256_hex(format!("{title}\n{published}").as_bytes());
         format!("fallback:{digest}")
     };
@@ -92,7 +99,7 @@ fn entry(e: feed_rs::model::Entry, base: &str) -> Entry {
             .filter_map(|a| a.name.as_deref().or(a.email.as_deref()))
             .collect::<Vec<_>>()
             .join(", "),
-        published: e.published.or(e.updated).map(|d| d.timestamp()),
+        published: e.published.or(e.updated).map(|d| d.timestamp().as_second()),
     }
 }
 
