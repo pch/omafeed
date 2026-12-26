@@ -64,6 +64,28 @@ fn open_form() -> bool {
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
+/// Serve one feed just over the default size limit, once, returning its address.
+fn serve_large_feed(runtime: &tokio::runtime::Runtime) -> String {
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!("http://{}/feed.xml", listener.local_addr().unwrap());
+    runtime.spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _ = socket.read(&mut [0; 4096]).await;
+        let padding = "x".repeat(10 * 1024 * 1024);
+        let body = format!(
+            r#"<rss version="2.0"><channel><title>Large feed</title><!--{padding}--></channel></rss>"#
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = socket.write_all(response.as_bytes()).await;
+    });
+    url
+}
 pub(crate) fn desktop_smoke() {
     // The Miniflux account below keeps its API key here: CI has no keyring.
     // SAFETY: the first thing the only test in its binary does, before GTK, WebKit or tokio
@@ -209,6 +231,18 @@ pub(crate) fn desktop_smoke() {
     button(&root, "Save").emit_clicked();
     pump_until(|| u.settings.borrow().feed_size_limit_mb == 25);
     pump_until(|| !open_form());
+    // Discovery, which shares its refresher with refreshes, now accepts a feed over 10 MB.
+    let large = serve_large_feed(&runtime);
+    let found = Rc::new(RefCell::new(None));
+    glib::spawn_future_local({
+        let (u, found) = (u.clone(), found.clone());
+        async move {
+            *found.borrow_mut() = Some(u.discover(large).await);
+        }
+    });
+    pump_until(|| found.borrow().is_some());
+    let found = found.take().unwrap().unwrap();
+    assert_eq!(found[0].title, "Large feed");
     let expander = widgets(&u.side.list.clone().upcast())
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())

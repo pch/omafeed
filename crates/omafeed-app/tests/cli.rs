@@ -497,6 +497,26 @@ fn refresh_and_discover_still_print_text_unless_asked_for_json() {
 }
 
 #[test]
+fn the_feed_size_limit_setting_applies_to_discover_subscribe_and_refresh() {
+    let padding = format!("<!--{}-->", "x".repeat(10 * 1024 * 1024));
+    let post = item("Post", "1", &hours_ago(1), "Hello");
+    let url = serve(channel("Large Feed", &(padding + &post)));
+    let cli = Cli::new();
+    cli.fails(&["discover", &url], 1, "exceeds 10 MB");
+
+    let config = cli.0.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.toml"), "feed_size_limit_mb = 11\n").unwrap();
+    assert_eq!(
+        cli.json(&["discover", &url])["feeds"][0]["title"],
+        "Large Feed"
+    );
+    cli.json(&["subscribe", &url]);
+    assert_eq!(cli.json(&["refresh"])["failed"], 0);
+    assert_eq!(titles(&cli.json(&["articles"])), ["Post"]);
+}
+
+#[test]
 fn refresh_json_reports_which_feeds_failed() {
     let (cli, _) = Cli::with_feed(old_feed());
     // Nothing listens on this port, so the fetch fails.
