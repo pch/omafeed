@@ -189,6 +189,26 @@ pub(crate) fn desktop_smoke() {
     pump_until(|| u.view.borrow().articles().iter().any(|a| a.id == id));
     button(&root, "Done").emit_clicked();
     pump_until(|| !open_form());
+    // The settings form offers the feed size limit, which applies once saved.
+    crate::dialogs::settings(u.clone());
+    pump_until(|| {
+        *dialog.borrow_mut() = all_widgets()
+            .into_iter()
+            .filter_map(|w| w.downcast::<adw::Dialog>().ok())
+            .find(|d| d.title() == "Settings");
+        dialog.borrow().is_some()
+    });
+    let root = dialog.borrow().clone().unwrap().upcast::<gtk::Widget>();
+    let limit = widgets(&root)
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::SpinButton>().ok())
+        .find(|s| s.range() == (10.0, 100.0))
+        .unwrap();
+    assert_eq!(limit.value_as_int(), 10);
+    limit.set_value(25.0);
+    button(&root, "Save").emit_clicked();
+    pump_until(|| u.settings.borrow().feed_size_limit_mb == 25);
+    pump_until(|| !open_form());
     let expander = widgets(&u.side.list.clone().upcast())
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Button>().ok())

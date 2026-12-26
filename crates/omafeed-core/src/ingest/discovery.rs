@@ -1,7 +1,7 @@
 //! Resolve website subscriptions before adding anything to the library.
 use super::limits::HostLimits;
 use crate::{
-    http::{BODY_LIMIT, Body, read_limited},
+    http::{Body, read_limited},
     util::validate_url,
 };
 use anyhow::{Context, Result, bail};
@@ -21,8 +21,13 @@ pub struct Candidate {
 
 /// Fetch `url`, unless its host is holding requests back, noting in `limits` any wait its
 /// server asks for, so that the refresh that follows a subscription does not run straight
-/// into a rate limit.
-async fn get(client: &Client, limits: &HostLimits, url: &str) -> Result<(String, Vec<u8>)> {
+/// into a rate limit. An answer over `max_size` bytes is an error.
+async fn get(
+    client: &Client,
+    limits: &HostLimits,
+    max_size: usize,
+    url: &str,
+) -> Result<(String, Vec<u8>)> {
     let now = chrono::Utc::now().timestamp();
     if let Some(until) = limits.until(url, now) {
         bail!(
@@ -36,7 +41,7 @@ async fn get(client: &Client, limits: &HostLimits, url: &str) -> Result<(String,
     limits.note(&[url, &served_from], response.status(), response.headers());
     let response = response.error_for_status()?;
     let base = response.url().to_string();
-    Ok((base, read_limited(response, BODY_LIMIT, Body::Whole).await?))
+    Ok((base, read_limited(response, max_size, Body::Whole).await?))
 }
 fn candidate(data: &[u8], url: &str) -> Result<Candidate> {
     let feed = feed_rs::parser::Builder::new()
@@ -109,14 +114,16 @@ pub fn links(html: &str, base: &str) -> Vec<String> {
 }
 /// The feeds at `input`: the feed itself if it is one, else those the page advertises (or,
 /// failing that, the usual feed addresses on its site) that turn out to be readable feeds,
-/// in the page's order. Fails if there are none. Waits servers ask for are noted in `limits`.
+/// in the page's order. Fails if there are none. Waits servers ask for are noted in `limits`;
+/// feeds over `max_size` bytes are not readable.
 pub(crate) async fn discover(
     client: &Client,
     limits: &HostLimits,
+    max_size: usize,
     input: &str,
 ) -> Result<Vec<Candidate>> {
     let url = validate_url(input).context("Enter a website or feed URL starting with https://")?;
-    let (base, data) = get(client, limits, &url)
+    let (base, data) = get(client, limits, max_size, &url)
         .await
         .context("Could not open this URL")?;
     let fallback_base = base.clone();
@@ -148,7 +155,7 @@ pub(crate) async fn discover(
     }
     let mut results = stream::iter(urls.into_iter().enumerate().map(|(index, url)| async move {
         let result = async {
-            let (base, data) = get(client, limits, &url).await?;
+            let (base, data) = get(client, limits, max_size, &url).await?;
             tokio::task::spawn_blocking(move || candidate(&data, &base)).await?
         }
         .await;
@@ -177,7 +184,10 @@ pub(crate) async fn discover(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::tests::{client, ok, server};
+    use crate::http::{
+        BODY_LIMIT,
+        tests::{client, ok, server},
+    };
 
     const RSS: &str = r#"<rss version="2.0"><channel><title>Found</title></channel></rss>"#;
 
@@ -192,6 +202,7 @@ mod tests {
         let found = discover(
             &client,
             &HostLimits::default(),
+            BODY_LIMIT,
             &format!("http://remote.test:{}/", site.port()),
         )
         .await;
@@ -212,6 +223,7 @@ mod tests {
         let found = discover(
             &client(&[]),
             &HostLimits::default(),
+            BODY_LIMIT,
             &format!("http://{site}/"),
         )
         .await
@@ -231,10 +243,19 @@ mod tests {
         .await;
         let limits = HostLimits::default();
         let url = format!("http://{site}/feed");
-        assert!(discover(&client(&[]), &limits, &url).await.is_ok());
-        let error = discover(&client(&[]), &limits, &format!("http://{site}/other"))
-            .await
-            .unwrap_err();
+        assert!(
+            discover(&client(&[]), &limits, BODY_LIMIT, &url)
+                .await
+                .is_ok()
+        );
+        let error = discover(
+            &client(&[]),
+            &limits,
+            BODY_LIMIT,
+            &format!("http://{site}/other"),
+        )
+        .await
+        .unwrap_err();
         assert!(
             format!("{error:#}").contains("127.0.0.1 allows another request in"),
             "{error:#}"

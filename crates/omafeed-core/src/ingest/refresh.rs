@@ -86,6 +86,8 @@ pub struct Refresher {
     busy: Arc<AtomicBool>,
     cache: Option<PathBuf>,
     limits: HostLimits,
+    /// The largest feed to download, in bytes.
+    max_size: usize,
 }
 
 /// Shared state for one refresh pass.
@@ -97,6 +99,7 @@ struct Pass {
     minutes: u32,
     now: i64,
     limits: HostLimits,
+    max_size: usize,
     hosts: HashMap<String, Gate>,
     /// Icon cache files already claimed by a feed in this pass.
     icons: Mutex<HashSet<PathBuf>>,
@@ -126,6 +129,7 @@ impl Refresher {
             busy: Arc::new(AtomicBool::new(false)),
             cache: None,
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         })
     }
 
@@ -135,13 +139,20 @@ impl Refresher {
         self
     }
 
+    /// Download feeds of up to `mb` MB after decompression, instead of 10. Clones made before
+    /// keep their limit.
+    pub fn with_feed_size_limit(mut self, mb: u32) -> Self {
+        self.max_size = mb as usize * 1024 * 1024;
+        self
+    }
+
     /// The feeds at `input`: the feed itself if it is one, else those the page advertises (or,
     /// failing that, the usual feed addresses on its site) that turn out to be readable feeds,
     /// in the page's order. Fails if there are none, or after a minute.
     pub async fn discover(&self, input: &str) -> Result<Vec<super::discovery::Candidate>> {
         tokio::time::timeout(
             Duration::from_secs(60),
-            super::discovery::discover(&self.client, &self.limits, input),
+            super::discovery::discover(&self.client, &self.limits, self.max_size, input),
         )
         .await
         .context("Feed discovery timed out")?
@@ -198,6 +209,7 @@ impl Refresher {
             minutes,
             now,
             limits: self.limits.clone(),
+            max_size: self.max_size,
             hosts,
             icons: Mutex::default(),
         };
@@ -235,7 +247,7 @@ impl Pass {
             if let Some(until) = self.limits.until(&feed.url, now) {
                 return self.postpone(feed, until - now, until).await;
             }
-            let result = download_from(&self.client, &self.limits, &feed).await;
+            let result = download_from(&self.client, &self.limits, self.max_size, &feed).await;
             let now = chrono::Utc::now().timestamp();
             if self.limits.until(&feed.url, now).is_none()
                 && !gate.opened.swap(true, Ordering::SeqCst)
@@ -347,6 +359,7 @@ mod tests {
             busy: Arc::default(),
             cache: Some(dir.path().join("cache")),
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         };
         let (tx, _rx) = async_channel::unbounded();
         refresher.refresh(db, Which::All, 30, tx).await.unwrap();
@@ -402,6 +415,7 @@ mod tests {
             busy: Arc::default(),
             cache: Some(dir.path().join("cache")),
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         };
         for _ in 0..2 {
             let (tx, _rx) = async_channel::unbounded();
@@ -470,6 +484,7 @@ mod tests {
             busy: Arc::default(),
             cache: Some(dir.path().join("cache")),
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         };
         let (tx, rx) = async_channel::unbounded();
         refresher
@@ -534,6 +549,7 @@ mod tests {
             busy: Arc::default(),
             cache: None,
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         };
         let (tx, _rx) = async_channel::unbounded();
         refresher.refresh(db, Which::All, 30, tx).await.unwrap();
@@ -559,6 +575,7 @@ mod tests {
             busy: Arc::default(),
             cache: None,
             limits: HostLimits::default(),
+            max_size: http::BODY_LIMIT,
         };
         let (tx, rx) = async_channel::unbounded();
         refresher
