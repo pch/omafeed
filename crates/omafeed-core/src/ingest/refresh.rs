@@ -5,7 +5,7 @@ use super::{
     schedule,
 };
 use crate::{
-    Db, http,
+    Db, Settings, http,
     model::{Download, Feed, FeedId},
 };
 use anyhow::{Context, Result};
@@ -139,10 +139,11 @@ impl Refresher {
         self
     }
 
-    /// Download feeds of up to `mb` MB after decompression, instead of 10. Clones made before
-    /// keep their limit.
+    /// Download feeds of up to `mb` MB after decompression, instead of 10. Values outside
+    /// [`Settings::FEED_SIZE_LIMITS_MB`] are clamped. Clones made before keep their limit.
     pub fn with_feed_size_limit(mut self, mb: u32) -> Self {
-        self.max_size = mb as usize * 1024 * 1024;
+        let limits = Settings::FEED_SIZE_LIMITS_MB;
+        self.max_size = mb.clamp(*limits.start(), *limits.end()) as usize * 1024 * 1024;
         self
     }
 
@@ -589,5 +590,22 @@ mod tests {
         refresher.refresh(db, Which::Due, 30, tx).await.unwrap();
         assert_eq!(hits.lock().unwrap().len(), 2);
         assert_eq!(hits.lock().unwrap()[1], "GET /b HTTP/1.1");
+    }
+
+    #[test]
+    fn feed_size_limit_is_clamped_to_supported_range() {
+        let base = Refresher::new().unwrap();
+        assert_eq!(
+            base.clone().with_feed_size_limit(0).max_size,
+            10 * 1024 * 1024
+        );
+        assert_eq!(
+            base.clone().with_feed_size_limit(25).max_size,
+            25 * 1024 * 1024
+        );
+        assert_eq!(
+            base.with_feed_size_limit(u32::MAX).max_size,
+            100 * 1024 * 1024
+        );
     }
 }

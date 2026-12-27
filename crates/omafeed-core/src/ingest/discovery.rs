@@ -127,14 +127,12 @@ pub(crate) async fn discover(
         .await
         .context("Could not open this URL")?;
     let fallback_base = base.clone();
-    let (direct, mut urls) = tokio::task::spawn_blocking(move || {
-        (
-            candidate(&data, &base),
-            links(&String::from_utf8_lossy(&data), &base),
-        )
+    let (direct, mut urls) = tokio::task::spawn_blocking(move || match candidate(&data, &base) {
+        Ok(feed) => (Some(feed), Vec::new()),
+        Err(_) => (None, links(&String::from_utf8_lossy(&data), &base)),
     })
     .await?;
-    if let Ok(feed) = direct {
+    if let Some(feed) = direct {
         return Ok(vec![feed]);
     }
     // A page on the internet must not send us to the local network.
