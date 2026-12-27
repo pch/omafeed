@@ -20,16 +20,21 @@ impl std::error::Error for RetryDelay {}
 
 /// Download `feed` conditionally, with its stored validators, and parse it. A server asking
 /// to wait (429 or 503 with `Retry-After` or `X-RateLimit-Reset`) is an error that carries
-/// the wait.
+/// the wait. A feed over 10 MB is an error too.
 pub async fn download(client: &Client, feed: &Feed) -> Result<Download> {
-    Ok(download_from(client, &HostLimits::default(), feed).await?.0)
+    Ok(
+        download_from(client, &HostLimits::default(), BODY_LIMIT, feed)
+            .await?
+            .0,
+    )
 }
 
-/// Download `feed`, noting any wait its server asks for in `limits`, and also returning the
-/// URL it was finally served from, after redirects.
+/// Download `feed`, of at most `max_size` bytes, noting any wait its server asks for in
+/// `limits`, and also returning the URL it was finally served from, after redirects.
 pub(super) async fn download_from(
     client: &Client,
     limits: &HostLimits,
+    max_size: usize,
     feed: &Feed,
 ) -> Result<(Download, String)> {
     let mut request = client.get(&feed.url);
@@ -64,7 +69,7 @@ pub(super) async fn download_from(
     let etag = header(header::ETAG);
     let modified = header(header::LAST_MODIFIED);
     let base = response.url().to_string();
-    let data = http::read_limited(response, BODY_LIMIT, http::Body::Whole).await?;
+    let data = http::read_limited(response, max_size, http::Body::Whole).await?;
     let (entries, site_url) =
         tokio::task::spawn_blocking(move || parse_document(&data, &base)).await??;
     Ok((

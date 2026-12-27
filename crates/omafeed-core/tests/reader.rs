@@ -437,6 +437,40 @@ async fn redirects_are_followed_and_oversized_feeds_are_rejected() {
     );
     assert!(handle.await.unwrap()[1].starts_with("GET /actual"));
 }
+#[tokio::test]
+async fn a_raised_size_limit_lets_large_feeds_be_found_and_refreshed() {
+    let text = "x".repeat(10 * 1024 * 1024);
+    let body = rss(&format!(
+        "<item><guid>1</guid><title>Large</title><description>{text}</description></item>"
+    ));
+    let (url, handle) = server(vec![response("200 OK", "", &body); 4]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("test.db")).unwrap();
+    let default = Refresher::new().unwrap();
+    let raised = default.clone().with_feed_size_limit(11);
+
+    let error = default.discover(&url).await.unwrap_err();
+    assert!(format!("{error:#}").contains("10 MB"), "{error:#}");
+    assert_eq!(raised.discover(&url).await.unwrap()[0].url, url);
+
+    db.call(move |s| s.add_feed("Test", &url, None))
+        .await
+        .unwrap();
+    for (refresher, articles) in [(default, 0), (raised, 1)] {
+        let (tx, _rx) = async_channel::unbounded();
+        refresher
+            .refresh(db.clone(), ingest::Which::All, 30, tx)
+            .await
+            .unwrap();
+        let feed = db.call(|s| s.library()).await.unwrap().feeds.remove(0);
+        assert_eq!(feed.error.is_none(), articles == 1, "{:?}", feed.error);
+        assert_eq!(
+            db.call(|s| s.articles(&all())).await.unwrap().len(),
+            articles
+        );
+    }
+    handle.await.unwrap();
+}
 #[test]
 fn folder_removal_handles_duplicate_child_names_without_losing_feeds() {
     let s = Store::open(":memory:").unwrap();

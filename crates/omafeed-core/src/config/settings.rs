@@ -39,6 +39,13 @@ impl Theme {
 pub struct Settings {
     /// How often the open window refreshes feeds, in minutes.
     pub refresh_minutes: u32,
+    /// The largest feed omafeed downloads, in MB after decompression. Written only when it is
+    /// not the default; an unreadable value reads as 0, which is clamped to the default.
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "is_default_feed_size_limit"
+    )]
+    pub feed_size_limit_mb: u32,
     /// The reader's text size, in pixels.
     pub font_size: u32,
     /// Whether the reader loads images from the web.
@@ -77,6 +84,10 @@ where
     Ok(value.try_into().unwrap_or_default())
 }
 
+fn is_default_feed_size_limit(mb: &u32) -> bool {
+    mb == Settings::FEED_SIZE_LIMITS_MB.start()
+}
+
 /// Accept both the TOML form and the JSON string written by early versions.
 fn scope<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Scope, D::Error> {
     let value = toml::Value::deserialize(d)?;
@@ -92,6 +103,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             refresh_minutes: 30,
+            feed_size_limit_mb: *Self::FEED_SIZE_LIMITS_MB.start(),
             font_size: 18,
             remote_images: true,
             theme: Theme::Omarchy,
@@ -117,6 +129,9 @@ impl Settings {
     pub const FONT_SIZES: RangeInclusive<u32> = 12..=32;
     /// Supported values of [`Settings::refresh_minutes`].
     pub const REFRESH_MINUTES: RangeInclusive<u32> = 5..=1440;
+    /// Supported values of [`Settings::feed_size_limit_mb`], from the default. A feed is held in
+    /// memory while it is read, hence the maximum.
+    pub const FEED_SIZE_LIMITS_MB: RangeInclusive<u32> = 10..=100;
     /// Supported values of [`Settings::width`], from the window's minimum width.
     pub const WIDTHS: RangeInclusive<i32> = 360..=5000;
     /// Supported values of [`Settings::height`], from the window's minimum height.
@@ -155,6 +170,7 @@ impl Settings {
         let mut s: Self = toml::from_str(&text)?;
         s.font_size = clamp(s.font_size, Self::FONT_SIZES);
         s.refresh_minutes = clamp(s.refresh_minutes, Self::REFRESH_MINUTES);
+        s.feed_size_limit_mb = clamp(s.feed_size_limit_mb, Self::FEED_SIZE_LIMITS_MB);
         s.width = clamp(s.width, Self::WIDTHS);
         s.height = clamp(s.height, Self::HEIGHTS);
         s.sidebar_width = clamp(s.sidebar_width, Self::SIDEBAR_WIDTHS);

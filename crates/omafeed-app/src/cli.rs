@@ -207,14 +207,19 @@ pub fn run(command: Command) -> Result<()> {
     let db = Db::open(paths.data.join(DB_FILE))?;
     let settings = Settings::load(&paths);
     db.set_filters(settings.filters);
+    let refresher = || {
+        Ok::<_, anyhow::Error>(Refresher::new()?.with_feed_size_limit(settings.feed_size_limit_mb))
+    };
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         match command {
             Command::Import { file } => import(&db, &file).await,
             Command::Export { file } => export(&db, &file).await,
-            Command::Refresh { json } => refresh(&db, &paths, settings.refresh_minutes, json).await,
+            Command::Refresh { json } => {
+                refresh(&db, &paths, refresher()?, settings.refresh_minutes, json).await
+            }
             Command::Status => status(&db).await,
-            Command::Discover { url, json } => discover(&url, json).await,
+            Command::Discover { url, json } => discover(refresher()?, &url, json).await,
             Command::Feeds { json } => feeds(&db, json).await,
             Command::Articles {
                 scope,
@@ -243,7 +248,7 @@ pub fn run(command: Command) -> Result<()> {
                 folder,
                 title,
                 json,
-            } => subscribe(&db, &url, folder, title, json).await,
+            } => subscribe(&db, refresher()?, &url, folder, title, json).await,
             Command::Unsubscribe { id, yes, json } => unsubscribe(&db, id, yes, json).await,
             Command::Sync { json } => sync_now(&db, json).await,
             Command::Account(AccountCommand::Connect {
@@ -292,7 +297,13 @@ async fn export(db: &Db, file: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-async fn refresh(db: &Db, paths: &Paths, minutes: u32, json: bool) -> Result<()> {
+async fn refresh(
+    db: &Db,
+    paths: &Paths,
+    refresher: Refresher,
+    minutes: u32,
+    json: bool,
+) -> Result<()> {
     if let Some(client) = account::client(db).await? {
         return sync_as_refresh(db, client.as_ref(), json).await;
     }
@@ -328,7 +339,7 @@ async fn refresh(db: &Db, paths: &Paths, minutes: u32, json: bool) -> Result<()>
         }
         (feeds, totals)
     });
-    Refresher::new()?
+    refresher
         .with_cache(paths.cache.clone())
         .refresh(db.clone(), omafeed_core::ingest::Which::All, minutes, tx)
         .await?;
@@ -521,8 +532,8 @@ async fn status(db: &Db) -> Result<()> {
     Ok(())
 }
 
-async fn discover(url: &str, json: bool) -> Result<()> {
-    let found = Refresher::new()?.discover(url).await?;
+async fn discover(refresher: Refresher, url: &str, json: bool) -> Result<()> {
+    let found = refresher.discover(url).await?;
     if json {
         return json::print(&json::Discovered {
             feeds: found.iter().map(json::Found::from).collect(),
@@ -778,6 +789,7 @@ async fn set_state(
 
 async fn subscribe(
     db: &Db,
+    refresher: Refresher,
     url: &str,
     folder: Option<i64>,
     title: Option<String>,
@@ -785,7 +797,7 @@ async fn subscribe(
 ) -> Result<()> {
     // While connected, the server subscribes too; get its secret before looking the feed up.
     let client = account::client(db).await?;
-    let found = Refresher::new()?.discover(url).await?;
+    let found = refresher.discover(url).await?;
     let Some(pick) = found.first() else {
         bail!("No feed found at {url}");
     };

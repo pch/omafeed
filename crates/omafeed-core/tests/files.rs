@@ -269,6 +269,7 @@ fn settings_files_keep_their_format() {
     assert_eq!(saved(&Settings::default()), read("settings/default.toml"));
     let custom = Settings {
         refresh_minutes: 60,
+        feed_size_limit_mb: 10,
         font_size: 21,
         remote_images: false,
         theme: Theme::Dark,
@@ -298,6 +299,32 @@ fn settings_files_keep_their_format() {
     }
     let back = load("custom.toml");
     assert_eq!(saved(&back), read("settings/custom.toml"));
+}
+
+#[test]
+fn the_feed_size_limit_is_kept_clamped_and_written_only_when_raised() {
+    let raised = Settings {
+        feed_size_limit_mb: 25,
+        ..Default::default()
+    };
+    assert!(saved(&raised).contains("feed_size_limit_mb = 25\n"));
+    for (value, expected) in [
+        ("25", 25),
+        ("1", 10),
+        ("5000", 100),
+        ("-5", 10),
+        ("\"big\"", 10),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.toml"),
+            format!("font_size = 20\nfeed_size_limit_mb = {value}\n"),
+        )
+        .unwrap();
+        let settings = Settings::load(&paths(dir.path()));
+        assert_eq!(settings.feed_size_limit_mb, expected, "{value}");
+        assert_eq!(settings.font_size, 20, "{value}");
+    }
 }
 
 #[test]

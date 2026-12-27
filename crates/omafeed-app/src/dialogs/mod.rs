@@ -382,12 +382,22 @@ pub fn settings(u: Rc<Ui>) {
             None => "Minutes, while omafeed is open".to_owned(),
         };
         form.setting("Refresh every", Some(&note), &refresh);
+        let limits = Settings::FEED_SIZE_LIMITS_MB;
+        let feed_size =
+            gtk::SpinButton::with_range((*limits.start()).into(), (*limits.end()).into(), 5.0);
+        feed_size.set_value(current.feed_size_limit_mb.into());
+        form.setting(
+            "Largest feed",
+            Some("MB; larger feeds are not downloaded"),
+            &feed_size,
+        );
         if !form.run().await {
             return;
         }
         let mut s = u.settings.borrow().clone();
         s.font_size = font.value_as_int() as u32;
         s.refresh_minutes = refresh.value_as_int() as u32;
+        s.feed_size_limit_mb = feed_size.value_as_int() as u32;
         s.remote_images = images.is_active();
         s.theme = Theme::ALL
             .get(theme.selected() as usize)

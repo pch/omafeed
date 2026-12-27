@@ -10,7 +10,8 @@ use futures_util::StreamExt;
 use reqwest::{Client, Response};
 use std::time::Duration;
 
-/// Maximum decompressed size of a feed or web page.
+/// Maximum decompressed size of a web page or server answer, and of a feed unless the user
+/// allows larger ones ([`crate::Settings::feed_size_limit_mb`]).
 pub const BODY_LIMIT: usize = 10 * 1024 * 1024;
 
 /// Redirects followed before a request fails, as in `reqwest`'s default policy.

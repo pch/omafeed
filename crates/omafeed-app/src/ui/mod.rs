@@ -843,11 +843,17 @@ impl Ui {
         });
     }
 
+    /// The refresher, with the feed size limit now set.
+    fn refresher(&self) -> Refresher {
+        let limit = self.settings.borrow().feed_size_limit_mb;
+        self.refresher.clone().with_feed_size_limit(limit)
+    }
+
     pub async fn discover(
         &self,
         url: String,
     ) -> anyhow::Result<Vec<omafeed_core::ingest::discovery::Candidate>> {
-        let refresher = self.refresher.clone();
+        let refresher = self.refresher();
         self.background(async move { refresher.discover(&url).await })
             .await
     }
@@ -892,7 +898,7 @@ impl Ui {
             return;
         }
         let db = self.db.clone();
-        let refresher = self.refresher.clone();
+        let refresher = self.refresher();
         let minutes = self.settings.borrow().refresh_minutes;
         let tx = self.progress.clone();
         let (err_tx, err_rx) = async_channel::bounded(1);
